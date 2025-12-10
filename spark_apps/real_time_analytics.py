@@ -1,4 +1,4 @@
-# spark_apps/real_time_analytics.py
+
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import (
     col, from_json, window, count, approx_count_distinct,
@@ -9,7 +9,7 @@ from pyspark.sql.types import (
     StructType, StructField, StringType, FloatType, LongType, IntegerType
 )
 
-# Define schemas
+
 location_schema = StructType([
     StructField("city", StringType()),
     StructField("country", StringType()),
@@ -36,13 +36,13 @@ user_event_schema = StructType([
     StructField("quantity", IntegerType())
 ])
 
-# Initialize Spark Session
+
 spark = SparkSession.builder \
     .appName("EcommerceRealtimeAnalytics") \
     .config("spark.sql.shuffle.partitions", "3") \
     .getOrCreate()
 
-# Read from Kafka
+
 df = spark.readStream \
     .format("kafka") \
     .option("kafka.bootstrap.servers", "kafka:9092") \
@@ -50,13 +50,13 @@ df = spark.readStream \
     .option("startingOffsets", "earliest") \
     .load()
 
-# Parse JSON and convert timestamp from milliseconds to timestamp
+
 events_df = df.select(
     from_json(col("value").cast("string"), user_event_schema).alias("data")
 ).select("data.*") \
     .withColumn("timestamp", (col("timestamp") / 1000).cast("timestamp"))
 
-# 1. Real-time Aggregations - Windowed Analytics (with smaller window for faster results)
+
 windowed_metrics = events_df \
     .withWatermark("timestamp", "5 minutes") \
     .groupBy(
@@ -70,7 +70,7 @@ windowed_metrics = events_df \
         spark_sum(when(col("event_type") == "ADD_TO_CART", 1).otherwise(0)).alias("add_to_carts")
     )
 
-# 2. Sessionization - User Journey Analysis
+
 sessions = events_df \
     .withWatermark("timestamp", "30 minutes") \
     .groupBy("session_id") \
@@ -84,7 +84,7 @@ sessions = events_df \
     .withColumn("session_duration", 
                (col("session_end").cast("long") - col("session_start").cast("long")))
 
-# 3. Fraud Detection - Suspicious Activity
+
 suspicious_activity = events_df \
     .withWatermark("timestamp", "5 minutes") \
     .groupBy(
@@ -96,10 +96,10 @@ suspicious_activity = events_df \
         count("*").alias("events_in_window"),
         approx_count_distinct("product_id").alias("unique_products_viewed")
     ) \
-    .filter(col("events_in_window") > 50)  # Too many events in short time
+    .filter(col("events_in_window") > 50)  
 
-# Write outputs
-# To PostgreSQL for dashboards
+
+
 def write_metrics_to_postgres(batch_df, batch_id):
     batch_count = batch_df.count()
     print(f"[INFO] Processing metrics batch {batch_id} with {batch_count} rows")
@@ -185,7 +185,7 @@ def write_fraud_to_postgres(batch_df, batch_id):
         except Exception as e:
             print(f"[ERROR] Failed to write fraud alerts: {e}")
 
-# 4. Product Analytics - Top Products by Category
+
 product_analytics = events_df \
     .withWatermark("timestamp", "5 minutes") \
     .groupBy(
@@ -232,7 +232,7 @@ def write_products_to_postgres(batch_df, batch_id):
         except Exception as e:
             print(f"[ERROR] Failed to write product analytics: {e}")
 
-# Start all streaming queries
+
 print("[INFO] ===== Starting All 4 Streaming Jobs =====")
 
 query1 = windowed_metrics.writeStream \

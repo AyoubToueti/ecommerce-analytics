@@ -1,4 +1,4 @@
-# schemas/user_events.py
+
 user_event_schema = {
     "type": "record",
     "name": "UserEvent",
@@ -19,7 +19,6 @@ user_event_schema = {
     ]
 }
 
-# schemas/transactions.py
 transaction_schema = {
     "type": "record",
     "name": "Transaction",
