@@ -1,0 +1,147 @@
+# docker-compose.yml
+
+services:
+  # Single-node Kafka (KRaft mode - simpler)
+  kafka:
+    image: apache/kafka:latest
+    container_name: kafka
+    ports:
+      - "9092:9092"
+      - "9093:9093"  # Controller port
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_LISTENERS: 'PLAINTEXT://:9092,CONTROLLER://:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:9092'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:9093'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - spark-network
+
+  # Data Generator
+  data-generator:
+    build: ./data_generators
+    container_name: data-generator
+    depends_on:
+      kafka:
+        condition: service_started
+    environment:
+      KAFKA_BROKERS: kafka:9092
+    volumes:
+      - ./data_generators:/app
+    networks:
+      - spark-network
+    restart: on-failure
+
+  # PostgreSQL for results
+  postgres:
+    image: postgres:15-alpine
+    container_name: postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_USER: spark
+      POSTGRES_PASSWORD: spark123
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d
+    networks:
+      - spark-network
+
+  # Optional: PGAdmin for database management
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    networks:
+      - spark-network
+
+  # Spark Master
+  spark-master:
+    image: apache/spark:3.5.0
+    container_name: spark-master
+    hostname: spark-master
+    ports:
+      - "8080:8080"  # Spark Master Web UI
+      - "7077:7077"  # Spark Master port
+    environment:
+      - SPARK_MODE=master
+    volumes:
+      - ./spark_apps:/opt/spark-apps
+      - ./data_lake:/data_lake
+      - ./checkpoints:/checkpoints
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    networks:
+      - spark-network
+
+  # Spark Worker
+  spark-worker:
+    image: apache/spark:3.5.0
+    container_name: spark-worker
+    depends_on:
+      - spark-master
+    ports:
+      - "8081:8081"  # Spark Worker Web UI
+    environment:
+      - SPARK_MASTER=spark://spark-master:7077
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=2g
+    volumes:
+      - ./spark_apps:/opt/spark-apps
+      - ./data_lake:/data_lake
+      - ./checkpoints:/checkpoints
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    networks:
+      - spark-network
+
+    # Spark Streaming Job
+  spark-streaming:
+    image: apache/spark:3.5.0
+    container_name: spark-streaming
+    user: root
+    depends_on:
+      - spark-master
+      - spark-worker
+      - kafka
+      - postgres
+    volumes:
+      - ./spark_apps:/opt/spark-apps
+      - ./data_lake:/data_lake
+      - ./checkpoints:/checkpoints
+      - spark-ivy:/home/spark/.ivy2
+    networks:
+      - spark-network
+    restart: on-failure
+    command: ["/bin/bash", "/opt/spark-apps/run_streaming.sh"]
+  
+  # Dashboard
+  dashboard:
+    build: ./dashboard
+    container_name: dashboard
+    ports:
+      - "8501:8501"
+    depends_on:
+      - postgres
+    environment:
+      - STREAMLIT_SERVER_PORT=8501
+      - STREAMLIT_SERVER_ADDRESS=0.0.0.0
+    networks:
+      - spark-network
+    restart: on-failure
+
+
+networks:
+  spark-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  spark-ivy:
